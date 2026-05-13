@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>幸运大转盘</title>
+    <style>
+        * {margin: 0;padding: 0;box-sizing: border-box;font-family: "微软雅黑",sans-serif;}
+        body {
+            background: #1a1a2e;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            color: #fff;
+            overflow: hidden;
+        }
+        .title {
+            font-size: 28px;
+            margin-bottom: 30px;
+            color: #ffdd00;
+            text-shadow: 0 0 10px #ff9900;
+        }
+        /* 转盘容器 */
+        .turntable-box {
+            position: relative;
+            width: 400px;
+            height: 400px;
+        }
+        #turntable {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            transition: transform 4s cubic-bezier(0.2,0.8,0.2,1);
+            box-shadow: 0 0 30px #ff6600;
+        }
+        /* 指针 */
+        .pointer {
+            position: absolute;
+            top: -15px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0;
+            height: 0;
+            border-left: 20px solid transparent;
+            border-right: 20px solid transparent;
+            border-top: 40px solid #ff2222;
+            z-index: 99;
+        }
+        /* 抽奖按钮 */
+        #startBtn {
+            margin-top: 40px;
+            padding: 15px 50px;
+            font-size: 22px;
+            border: none;
+            border-radius: 50px;
+            background: linear-gradient(45deg,#ff2266,#ff9900);
+            color: #fff;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 0 15px #ff4444;
+        }
+        #startBtn:active {transform: scale(0.95);}
+        #startBtn:disabled {background:#666;cursor:not-allowed;}
+        /* 弹窗样式 */
+        .mask {
+            display: none;
+            position: fixed;
+            top: 0;left: 0;
+            width: 100%;height: 100%;
+            background: rgba(0,0,0,0.8);
+            z-index: 999;
+            align-items: center;
+            justify-content: center;
+        }
+        .pop-box {
+            background: #fff;
+            color: #000;
+            padding: 40px;
+            border-radius: 20px;
+            text-align: center;
+            font-size: 24px;
+        }
+        .pop-box h2 {margin-bottom: 20px;color: #ff2222;}
+        .pop-box p {margin-bottom: 30px;line-height: 1.6;}
+        #confirmBtn {
+            padding: 10px 30px;
+            font-size: 20px;
+            background: #ff2222;
+            color: #fff;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="title">🎁 幸运大转盘 🎁</div>
+    <div class="turntable-box">
+        <div class="pointer"></div>
+        <canvas id="turntable" width="400" height="400"></canvas>
+    </div>
+    <button id="startBtn">开始抽奖</button>
+
+    <!-- 弹窗 -->
+    <div class="mask" id="mask">
+        <div class="pop-box">
+            <h2 id="popTitle">🎉 恭喜中奖！🎉</h2>
+            <p id="popText"></p>
+            <button id="confirmBtn">确认领取</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('turntable');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const mask = document.getElementById('mask');
+        const popText = document.getElementById('popText');
+        const confirmBtn = document.getElementById('confirmBtn');
+        let isRun = false;
+        let rotateTotal = 0;
+
+        // 音效
+        const winAudio = new Audio("https://assets.mixkit.co/sfx/preview/mixkit-achievement-bell-600.mp3");
+        const trollAudio = new Audio("https://assets.mixkit.co/sfx/preview/mixkit-epic-fail-buzzer-2644.mp3");
+        winAudio.volume = 0.7;
+        trollAudio.volume = 0.7;
+
+        // 奖品布局：第4格 = 超级大奖，固定角度45°~90°
+        const prizeList = ["谢谢参与","1元红包","优惠券","谢谢参与","超级大奖","谢谢参与","5元红包","谢谢参与"];
+        const colorList = ["#ff4444","#ffaa00","#ffff44","#44ff44","#44ddff","#aa44ff","#ff44aa","#ff8844"];
+        const len = prizeList.length;
+        const R = 200;
+
+        // 绘制转盘
+        function drawTurntable() {
+            for(let i=0;i<len;i++){
+                ctx.beginPath();
+                ctx.moveTo(R,R);
+                const start = (i/len)*Math.PI*2;
+                const end = ((i+1)/len)*Math.PI*2;
+                ctx.arc(R,R,R-5,start,end);
+                ctx.fillStyle = colorList[i];
+                ctx.fill();
+                ctx.strokeStyle = "#fff";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.save();
+                ctx.translate(R,R);
+                ctx.rotate(start + (end-start)/2);
+                ctx.fillStyle = "#000";
+                ctx.font = "bold 16px 微软雅黑";
+                ctx.textAlign = "center";
+                ctx.fillText(prizeList[i], R*0.6, 8);
+                ctx.restore();
+            }
+            ctx.beginPath();
+            ctx.arc(R,R,30,0,Math.PI*2);
+            ctx.fillStyle = "#fff";
+            ctx.fill();
+        }
+        drawTurntable();
+
+        // 核心必中逻辑：强制指针永远停在超级大奖区域
+        startBtn.onclick = function(){
+            if(isRun) return;
+            isRun = true;
+            startBtn.disabled = true;
+            
+            // 大奖固定区间：45°~90°，每次旋转后精准落在此处
+            const extraRound = 360 * (4 + Math.floor(Math.random() * 4));
+            const targetAngle = 67; // 大奖区域中间角度
+            rotateTotal = extraRound + targetAngle;
+            
+            canvas.style.transform = `rotate(${rotateTotal}deg)`;
+            
+            setTimeout(()=>{
+                mask.style.display = "flex";
+                popText.innerHTML = "恭喜你！！<br>抽中【超级大奖】啦！！<br>快点击确认领取～";
+                winAudio.currentTime = 0;
+                winAudio.play();
+            },4000);
+        }
+
+        // 反转整蛊
+        confirmBtn.onclick = function(){
+            popText.innerHTML = "才怪哈哈哈😏😜🤪<br>你被白白耽误时间啦！！";
+            trollAudio.currentTime = 0;
+            trollAudio.play();
+            setTimeout(()=>{
+                mask.style.display = "none";
+                isRun = false;
+                startBtn.disabled = false;
+            },2000);
+        }
+    </script>
+</body>
+</html>
